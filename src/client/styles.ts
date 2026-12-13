@@ -11,6 +11,7 @@
  */
 
 import type { CSSProperties } from 'react';
+import { PANEL_MARGIN } from './placement';
 
 /** 全部样式。用 `satisfies` 保留字面量类型，同时逐项检查 CSS 属性名/取值。 */
 export const styles = {
@@ -71,6 +72,15 @@ export const styles = {
 		// 面板宽度：滑轨宽度 = 面板宽 - 左右各 12px padding。
 		// 264px → 224px 后滑轨为 200px（更紧凑，代价是模型名可显示的字符数变少）。
 		width: '224px',
+		// 首帧按视口限宽高；定位完成后再受触发器所在侧的实际可用空间约束。
+		boxSizing: 'border-box',
+		minWidth: 0,
+		maxWidth: `min(calc(100vw - ${2 * PANEL_MARGIN}px), var(--dsh-effort-picker-width, 100vw))`,
+		maxHeight: `min(calc(100vh - ${2 * PANEL_MARGIN}px), var(--dsh-effort-picker-height, 100vh))`,
+		overflowY: 'auto',
+		overscrollBehavior: 'contain',
+		scrollbarWidth: 'none',
+		overflowWrap: 'anywhere',
 		padding: '12px',
 		color: 'var(--dsw-alias-label-primary)',
 		fontSize: '13px',
@@ -111,6 +121,7 @@ export const styles = {
 	headerModelText: { minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' },
 	caption: { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' },
 	track: {
+		flexShrink: 0,
 		position: 'relative',
 		// 轨道高度与 THUMB_SIZE 是同一套比例，数值来自参考图（Codex 的档位面板）：
 		// 面板 310px 宽时轨道 30px、圆钮 34.5px（占面板宽的 9.7% / 11.1%）；本面板 224px
@@ -195,6 +206,8 @@ export const styles = {
 	// 早先撤掉的是「每行一张 provider 卡片」；现在保留的是「每个 provider 一个框」：
 	// 框内模型行仍然平铺，只在组这一层有 1px 边框 + 8px 圆角 + 3% 底色。
 	group: {
+		// 禁止压扁分组：overflow: hidden 否则会裁掉末尾行，而不是让列表滚动。
+		flexShrink: 0,
 		display: 'flex',
 		flexDirection: 'column',
 		marginTop: '8px',
@@ -259,6 +272,7 @@ export const styles = {
 	rowActive: { background: 'color-mix(in srgb, var(--dsw-alias-label-primary) 11%, transparent)' },
 	rowDisabled: { opacity: 0.5, cursor: 'default' },
 	list: {
+		minHeight: 0,
 		display: 'flex',
 		flexDirection: 'column',
 		// 行距要小（没有卡片），行本身承担 hover/选中高亮；provider 之间靠组名的

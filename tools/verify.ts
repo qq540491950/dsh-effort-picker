@@ -979,7 +979,11 @@ check('根节点挂了键盘处理', rootDiv !== undefined);
 rootDiv.props.onKeyDown({ key: 'ArrowRight', nativeEvent: {}, preventDefault: () => {} });
 check('ArrowRight 升一档 → high', keyHarness.calls.select[0]?.reasoningEffort === 'high', JSON.stringify(keyHarness.calls.select[0]));
 keyHarness.calls.select.length = 0;
-rootDiv.props.onKeyDown({ key: 'Home', nativeEvent: {}, preventDefault: () => {} });
+// 下一次按键发生在上一笔提交完成、组件重渲染之后。
+const flushSelection = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+await flushSelection();
+const updatedKeyRoot = findAll(keySeat.render(), (node) => typeof node.props?.onKeyDown === 'function' && node.props?.style?.display === 'contents')[0];
+updatedKeyRoot.props.onKeyDown({ key: 'Home', nativeEvent: {}, preventDefault: () => {} });
 check('Home 跳到最低档 → off', keyHarness.calls.select[0]?.reasoningEffort === 'off', JSON.stringify(keyHarness.calls.select[0]));
 keyHarness.calls.select.length = 0;
 rootDiv.props.onKeyDown({ key: 'Escape', nativeEvent: {}, preventDefault: () => {} });
@@ -1142,7 +1146,13 @@ check(
 );
 // 回归护栏：模型**没有** defaultEffort 时也必须显式带上最高档。
 // 旧实现这里会省略 reasoningEffort → 会话档位被清空 → 选择器没有滑块头（实测反馈的根因）。
-modelRows[2].props.onClick();
+const reopenModelList = async (): Promise<FakeElement[]> => {
+	await flushSelection();
+	const entry = findAll(modelSeat.render(), (node) => node.type === 'button' && node.props?.['aria-haspopup'] === 'menu')[0];
+	entry.props.onClick();
+	return findByRole(modelSeat.render(), 'menuitemradio');
+};
+(await reopenModelList())[2].props.onClick();
 check(
 	'没有路由默认档的模型也要带上最高档（max），绝不能省略档位',
 	modelHarness.calls.select[1]?.reasoningEffort === 'max',
@@ -1151,7 +1161,7 @@ check(
 check('并且确实提交了 model id', modelHarness.calls.select[1]?.model === 'cn:glm-5.3-flash', JSON.stringify(modelHarness.calls.select[1]));
 // 跨组选择：点第二个 provider 的模型，提交的是**它自己的** provider。分组只是视觉分隔，
 // 不能把组里的行搞混成"都按第一组的 provider 提交"。
-modelRows[3].props.onClick();
+(await reopenModelList())[3].props.onClick();
 check(
 	'跨组选模型提交对应的 provider',
 	modelHarness.calls.select[2]?.provider === 'deepseek',

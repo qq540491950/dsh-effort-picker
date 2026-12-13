@@ -12,18 +12,77 @@
  */
 
 import type { CSSProperties, FocusEvent, KeyboardEvent, PointerEvent } from 'react';
-import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom';
+import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom';
 import { react, reactDom, h, Fragment, primitives } from './platform';
 import { SeatBoundary } from './boundary';
 import { Row } from './row';
 import { EffortTrack } from './track';
 import { useHover } from './hooks';
 import { centerAt, ratioOf, snapIndex, THUMB_INSET, THUMB_SIZE } from './geometry';
-import { PANEL_GAP, PANEL_MARGIN, estimatePanelPosition } from './placement';
+import { PANEL_GAP, PANEL_MARGIN, applyPanelSize, estimatePanelPosition } from './placement';
 import { writeInlineStyle } from './dom';
 import { styles } from './styles';
-import type { ModelEntry, ModelGroup, ModelSelection, SelectOutcome } from './model';
-import type { SeatProps } from './services';
+import type { DirectorySnapshot, ModelEntry, ModelGroup, ModelSelection, SelectOutcome } from './model';
+import type { DirectoryStore, SeatProps } from './services';
+
+function findCurrentModel(state: DirectorySnapshot): ModelEntry | undefined {
+	const current = state.current;
+	return current == null
+		? undefined
+		: state.groups.find((group) => group.id === current.provider)?.models.find((model) => model.id === current.model);
+}
+
+function effortTarget(state: DirectorySnapshot, model = findCurrentModel(state)): string {
+	return JSON.stringify([
+		state.current?.provider,
+		state.current?.model,
+		state.current?.reasoningEffort ?? model?.reasoning?.defaultEffort,
+		model?.reasoning?.efforts.map((level) => level.id),
+	]);
+}
+
+function sameModel(a: DirectorySnapshot['current'], b: DirectorySnapshot['current']): boolean {
+	return a?.provider === b?.provider && a?.model === b?.model;
+}
+
+interface DragGesture {
+	store: DirectoryStore;
+	target: string;
+	pointerId: number;
+	ratio: number;
+}
+
+/** 官方 pending 可能晚于 select；同一目录跨座位重挂载也共享本地提交锁。 */
+function createRequestStore() {
+	const listeners = new Set<() => void>();
+	let pending: ModelSelection | null = null;
+	return {
+		getSnapshot: () => pending,
+		subscribe(listener: () => void) {
+			listeners.add(listener);
+			return () => { listeners.delete(listener); };
+		},
+		set(selection: ModelSelection | null) {
+			pending = selection;
+			for (const listener of listeners) listener();
+		},
+	};
+}
+
+const requestStores = new WeakMap<DirectoryStore, ReturnType<typeof createRequestStore>>();
+function requestsFor(directory: DirectoryStore) {
+	let requests = requestStores.get(directory);
+	if (requests === undefined) {
+		requests = createRequestStore();
+		requestStores.set(directory, requests);
+	}
+	return requests;
+}
+
+interface PendingSelection {
+	store: DirectoryStore;
+	selection: ModelSelection;
+}
 
 /** 面板的两个页面：档位滑杆（根）与模型列表（下钻）。 */
 type Pane = 'root' | 'model';
@@ -76,7 +135,13 @@ function CodexEffortPickerSeat(props: SeatProps) {
 	const [open, setOpen] = react.useState(false);
 	const [pane, setPane] = react.useState<Pane>('root');
 	const [menuPos, setMenuPos] = react.useState<PanelPoint | null>(null);
-	const [dragRatio, setDragRatio] = react.useState<number | null>(null);
+	const [preview, setPreview] = react.useState<DragGesture | null>(null);
+	const gestureRef = react.useRef<DragGesture | null>(null);
+	const requests = requestsFor(directory);
+	const request = react.useSyncExternalStore(requests.subscribe, requests.getSnapshot);
+	const scope = react.useRef(0);
+	const modelEpoch = react.useRef(0);
+	const [switchNotice, setSwitchNotice] = react.useState<PendingSelection | null>(null);
 	const [failure, setFailure] = react.useState<string | null>(null);
 	const [hovered, hoverHandlers] = useHover();
 	// 标题区那一行模型名的 hover：它是按钮，但不给整块背景，只改文字色。
@@ -97,12 +162,9 @@ function CodexEffortPickerSeat(props: SeatProps) {
 
 	// ---- 派生：当前模型与它的档位集合 ----
 	const current = state.current;
-	const currentModel: ModelEntry | undefined =
-		current === null || current === undefined
-			? undefined
-			: state.groups
-					.find((group) => group.id === current.provider)
-					?.models.find((model) => model.id === current.model);
+	const currentModel = findCurrentModel(state);
+	const target = effortTarget(state, currentModel);
+	const dragRatio = preview?.store === directory && preview.target === target ? preview.ratio : null;
 	const reasoning = currentModel?.reasoning;
 	const efforts = reasoning?.efforts ?? [];
 	const groups = state.groups.filter((group) => group.models.length > 0);
@@ -151,7 +213,12 @@ function CodexEffortPickerSeat(props: SeatProps) {
 				? '载入中…'
 				: '选择模型'
 			: (currentModel?.name ?? `${current.provider}/${current.model}`);
-	const busy = state.pending !== null && state.pending !== undefined;
+	const pending = state.pending ?? request;
+	const busy = pending !== null;
+	const showSwitchNotice = switchNotice?.store === directory
+		&& switchNotice.selection.provider === current?.provider
+		&& switchNotice.selection.model === current?.model
+		&& switchNotice.selection.reasoningEffort === current?.reasoningEffort;
 	// 触发器只在 owner 锁定时禁用；pending 期间它必须保持可聚焦，否则焦点会掉到
 	// disabled 行上、面板随即因 blur 关闭（官方的 submit 也是先 focus trigger）。
 	const triggerLocked = locked === true;
@@ -189,20 +256,45 @@ function CodexEffortPickerSeat(props: SeatProps) {
 	const modelChoices = (): HTMLElement[] => queryAll(listRef.current, '[role="menuitemradio"]:not([disabled])');
 
 	// ---- 副作用（无条件调用，早退放最后）----
+	react.useLayoutEffect(() => {
+		setFailure(null);
+		setSwitchNotice(null);
+		// 按目录通知计数：即使 React 把 A → B → A 合并为一次渲染，也不能复用旧提示。
+		let observed = directory.getSnapshot().current;
+		const unsubscribe = open && available ? directory.subscribe(() => {
+			const next = directory.getSnapshot().current;
+			if (sameModel(observed, next)) return;
+			observed = next;
+			modelEpoch.current++;
+			setFailure(null);
+			setSwitchNotice(null);
+		}) : undefined;
+		return () => {
+			scope.current++;
+			unsubscribe?.();
+		};
+	}, [directory, available, open]);
+	react.useLayoutEffect(() => {
+		const gesture = gestureRef.current;
+		if (gesture !== null && (!open || !available || pane !== 'root' || controlsLocked
+			|| gesture.store !== directory || gesture.target !== target)) {
+			cancelDrag();
+		}
+	}, [open, available, pane, controlsLocked, directory, target]);
 	react.useEffect(() => {
-		if (!open) return undefined;
+		if (!open || !available) return undefined;
 		const closeOutside = (event: MouseEvent): void => {
 			const target = event.target as Node | null;
 			if (rootRef.current?.contains(target) === true) return;
 			if (menuRef.current?.contains(target) === true) return;
-			setOpen(false);
+			close();
 		};
 		document.addEventListener('mousedown', closeOutside);
 		return () => document.removeEventListener('mousedown', closeOutside);
-	}, [open]);
+	}, [open, available]);
 
 	react.useEffect(() => {
-		if (!open) {
+		if (!open || !available) {
 			setMenuPos(null);
 			return undefined;
 		}
@@ -213,44 +305,61 @@ function CodexEffortPickerSeat(props: SeatProps) {
 			setMenuPos(
 				estimatePanelPosition(
 					trigger.getBoundingClientRect(),
-					{ width: menu?.offsetWidth ?? 0, height: menu?.offsetHeight ?? 0 },
+					menu?.getBoundingClientRect() ?? { width: 0, height: 0 },
 					{ width: window.innerWidth, height: window.innerHeight },
 				),
 			);
 		}
 		if (trigger === null || menu === null) return undefined;
 		// 打开期间持续跟随：优先往上开（composer 在窗口底部），放不下会翻到下方。
+		let revision = 0;
+		let disposed = false;
 		const update = (): void => {
+			const currentRevision = ++revision;
+			const isCurrent = () => !disposed && currentRevision === revision;
 			void computePosition(trigger, menu, {
 				placement: 'top-end',
 				strategy: 'fixed',
-				middleware: [offset(PANEL_GAP), flip({ padding: PANEL_MARGIN }), shift({ padding: PANEL_MARGIN })],
-			}).then(({ x, y }) => setMenuPos({ left: x, top: y }));
+				middleware: [
+					offset(PANEL_GAP),
+					flip({ padding: PANEL_MARGIN }),
+					shift({ padding: PANEL_MARGIN }),
+					size({ padding: PANEL_MARGIN, apply: (args) => { if (isCurrent()) applyPanelSize(args); } }),
+				],
+			}).then(({ x, y }) => {
+				if (isCurrent()) setMenuPos({ left: x, top: y });
+			}, () => {
+				// 即使宿主正在卸载或重新布局，也保留同步估算的位置。
+			});
 		};
-		return autoUpdate(trigger, menu, update);
-	}, [open, pane, efforts.length]);
+		const unsubscribe = autoUpdate(trigger, menu, update);
+		return () => {
+			disposed = true;
+			unsubscribe();
+		};
+	}, [open, available, pane, efforts.length]);
 
 	// 进入模型列表时把焦点落到当前行（或第一行）；退回根面板由 Esc/Shift+Tab 负责。
 	react.useEffect(() => {
-		if (!open || pane !== 'model') return undefined;
+		if (!open || !available || pane !== 'model') return undefined;
 		const checked = listRef.current?.querySelector<HTMLElement>(
 			'[role="menuitemradio"][aria-checked="true"]:not([disabled])',
 		) ?? null;
 		(checked ?? modelChoices()[0] ?? modelRows()[0])?.focus();
 		return undefined;
-	}, [open, pane]);
+	}, [open, available, pane]);
 
 	// 从模型页退回根面板后，标题区刚重新挂载，焦点交给"模型名"按钮。
 	// 关闭面板时清掉标记，避免下次打开被这条 effect 抢走触发器的焦点。
 	react.useEffect(() => {
-		if (!open) {
+		if (!open || !available) {
 			restoreModelFocus.current = false;
 			return;
 		}
 		if (pane !== 'root' || !restoreModelFocus.current) return;
 		restoreModelFocus.current = false;
 		modelButtonRef.current?.focus();
-	}, [open, pane]);
+	}, [open, available, pane]);
 
 	// available === false 出现在被寻址的子代理会话上：与官方一致，什么都不渲染。
 	if (!available) return null;
@@ -262,7 +371,8 @@ function CodexEffortPickerSeat(props: SeatProps) {
 		// focus trigger，否则 Esc / 方向键会落在 composer 里，面板等于没有键盘入口。
 		triggerRef.current?.focus();
 		setFailure(null);
-		setDragRatio(null);
+		setSwitchNotice(null);
+		cancelDrag();
 		setPane('root');
 		setOpen(true);
 		load();
@@ -270,7 +380,7 @@ function CodexEffortPickerSeat(props: SeatProps) {
 	const close = (restoreFocus?: boolean): void => {
 		setOpen(false);
 		setPane('root');
-		setDragRatio(null);
+		cancelDrag();
 		if (restoreFocus === true) queueMicrotask(() => triggerRef.current?.focus());
 	};
 
@@ -322,28 +432,50 @@ function CodexEffortPickerSeat(props: SeatProps) {
 		});
 	};
 
-	/** 把一个选择结果落到面板上（失败时保留面板并显示原因）。 */
-	const settle = (outcome: SelectOutcome | undefined, onOk?: () => void): void => {
-		if (outcome === undefined || outcome.ok === true) {
-			onOk?.();
-			return;
+	/** 同一目录一次只允许一个提交；过期的回调只解锁，不操作当前面板。 */
+	const submit = (selection: ModelSelection, onOk?: () => void): void => {
+		const snapshot = directory.getSnapshot();
+		if (controlsLocked || requests.getSnapshot() !== null || snapshot.pending != null
+			|| !sameModel(snapshot.current, current)) return;
+		setFailure(null);
+		setSwitchNotice(null);
+		const submittedScope = scope.current;
+		const submittedEpoch = modelEpoch.current;
+		requests.set(selection);
+		const finish = (error: string | null): void => {
+			if (requests.getSnapshot() !== selection) return;
+			requests.set(null);
+			if (scope.current !== submittedScope) return;
+			const latest = directory.getSnapshot().current;
+			const changes = modelEpoch.current - submittedEpoch;
+			const unchanged = changes === 0 && sameModel(latest, current);
+			if (error !== null) {
+				if (unchanged) setFailure(error);
+				return;
+			}
+			// 宿主通常会先发布目标模型，再返回成功。只允许这一次预期的模型变化。
+			if (unchanged || (changes === 1 && sameModel(latest, selection))) onOk?.();
+		};
+		const reject = (reason: unknown): void => finish(String(reason));
+		try {
+			Promise.resolve(select(selection)).then((outcome) => {
+				if (outcome === undefined || outcome.ok) return finish(null);
+				const code = outcome.error.code ?? 'unknown';
+				finish(FAILURE_TEXT[code] ?? `${code}: ${outcome.error.message ?? ''}`);
+			}, reject);
+		} catch (reason: unknown) {
+			reject(reason);
 		}
-		const code = outcome.error.code ?? 'unknown';
-		setFailure(FAILURE_TEXT[code] ?? `${code}: ${outcome.error.message ?? ''}`);
 	};
 
 	/** 提交一个档位（一次手势只提交一次）。 */
 	const commitEffort = (index: number): void => {
-		if (controlsLocked || current === null || current === undefined) return;
+		if (controlsLocked || current == null || effortTarget(directory.getSnapshot()) !== target) return;
 		const level = efforts[index];
 		if (level === undefined || level.id === effectiveEffort) return;
-		setFailure(null);
-		// pending 期间触发器保持 enabled；先把焦点放回去，面板不会因 disabled 行失焦。
-		triggerRef.current?.focus();
-		Promise.resolve(select({ provider: current.provider, model: current.model, reasoningEffort: level.id })).then(
-			(outcome) => settle(outcome),
-			(reason: unknown) => setFailure(String(reason)),
-		);
+		// 轨道即使暂时不可调也不会像禁用按钮一样丢焦点，键盘用户可留在轨道上。
+		if (activeElement() !== trackRef.current) triggerRef.current?.focus();
+		submit({ provider: current.provider, model: current.model, reasoningEffort: level.id });
 	};
 
 	/** 指针位置 → 轨道内的连续比例（0..1）；两端正好是滑块中心能达到的极限。 */
@@ -356,41 +488,69 @@ function CodexEffortPickerSeat(props: SeatProps) {
 		return Math.min(Math.max((event.clientX - rect.left - THUMB_INSET) / usable, 0), 1);
 	};
 
+	function cancelDrag(): void {
+		const gesture = gestureRef.current;
+		if (gesture === null) return;
+		gestureRef.current = null;
+		setPreview(null);
+		const track = trackRef.current;
+		try {
+			if (track?.hasPointerCapture?.(gesture.pointerId)) track.releasePointerCapture(gesture.pointerId);
+		} catch {
+			// 宿主卸载轨道时捕获可能已经被浏览器释放；拖动状态已经清掉。
+		}
+	}
+
 	const onPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
-		if (controlsLocked || efforts.length === 0) return;
-		// 右键/中键也会派发 pointerdown；只接受主指针的左键。
-		if (event.button !== 0 || event.isPrimary === false) return;
+		if (controlsLocked || efforts.length === 0 || gestureRef.current !== null) return;
+		if (event.button !== 0 || event.isPrimary === false || effortTarget(directory.getSnapshot()) !== target) return;
 		const ratio = ratioAt(event);
 		if (ratio === null) return;
 		event.preventDefault();
+		const gesture = { store: directory, target, pointerId: event.pointerId, ratio };
 		try {
-			// 捕获之后，指针移出轨道也仍会把 pointermove 送到这里。
 			event.currentTarget.setPointerCapture(event.pointerId);
 		} catch {
-			/* 捕获失败不影响点击选择 */
+			// 无法保证收到轨道外的松手事件，放弃本次手势，下一次按下即可重试。
+			return;
 		}
-		setDragRatio(ratio);
+		gestureRef.current = gesture;
+		setPreview(gesture);
+	};
+	const matchingGesture = (event: PointerEvent<HTMLDivElement>): DragGesture | null => {
+		const gesture = gestureRef.current;
+		if (gesture === null || gesture.pointerId !== event.pointerId) return null;
+		if (controlsLocked || gesture.store !== directory || gesture.target !== effortTarget(directory.getSnapshot())) {
+			cancelDrag();
+			return null;
+		}
+		return gesture;
 	};
 	const onPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
-		if (dragRatio === null) return;
+		const gesture = matchingGesture(event);
+		if (gesture === null) return;
+		if (event.pointerType === 'mouse' && event.buttons === 0) {
+			cancelDrag();
+			return;
+		}
 		const ratio = ratioAt(event);
 		if (ratio === null) return;
-		// 先直接写 DOM：滑块与进度填充立刻跟手，不等 React 渲染；
-		// setState 只为把"最近的档位名"同步到面板标题。
+		// 填充与滑块保持同一个坐标；指针先直接更新 DOM，React 同步档位文案。
 		writeInlineStyle(thumbRef.current, { left: centerAt(ratio) });
 		writeInlineStyle(fillRef.current, { width: centerAt(ratio) });
-		setDragRatio(ratio);
+		const next = { ...gesture, ratio };
+		gestureRef.current = next;
+		setPreview(next);
 	};
 	const onPointerUp = (event: PointerEvent<HTMLDivElement>): void => {
-		if (dragRatio === null) return;
-		const ratio = ratioAt(event);
-		setDragRatio(null);
-		if (controlsLocked) return;
-		commitEffort(snapIndex(ratio === null ? dragRatio : ratio, efforts.length));
+		const gesture = matchingGesture(event);
+		if (gesture === null) return;
+		const ratio = ratioAt(event) ?? gesture.ratio;
+		cancelDrag();
+		commitEffort(snapIndex(ratio, efforts.length));
 	};
-	/** 系统取消 / 捕获丢失：清掉拖拽态，绝不把"取消"当成松手提交。 */
-	const onPointerCancel = (): void => {
-		setDragRatio(null);
+	const onPointerCancel = (event: PointerEvent<HTMLDivElement>): void => {
+		if (gestureRef.current?.pointerId === event.pointerId) cancelDrag();
 	};
 
 	/**
@@ -441,7 +601,8 @@ function CodexEffortPickerSeat(props: SeatProps) {
 			target?.focus();
 			return;
 		}
-		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+		const onTrack = active !== null && active === trackRef.current;
+		if (!onTrack && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
 			event.preventDefault();
 			moveTab(event.key === 'ArrowDown' ? 1 : -1);
 			return;
@@ -459,11 +620,13 @@ function CodexEffortPickerSeat(props: SeatProps) {
 			commitEffort(efforts.length - 1);
 			return;
 		}
-		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		const increase = event.key === 'ArrowRight' || (onTrack && event.key === 'ArrowUp');
+		const decrease = event.key === 'ArrowLeft' || (onTrack && event.key === 'ArrowDown');
+		if (!increase && !decrease) return;
 		event.preventDefault();
-		const step = event.key === 'ArrowRight' ? 1 : -1;
-		const from = activeIndex < 0 ? (step > 0 ? -1 : efforts.length) : activeIndex;
-		commitEffort(Math.min(Math.max(from + step, 0), efforts.length - 1));
+		if (shownIndex < 0) return;
+		const next = Math.min(Math.max(shownIndex + (increase ? 1 : -1), 0), efforts.length - 1);
+		if (next !== shownIndex) commitEffort(next);
 	};
 
 	/**
@@ -484,16 +647,15 @@ function CodexEffortPickerSeat(props: SeatProps) {
 			backToRoot();
 			return;
 		}
-		setFailure(null);
 		// 提交期间焦点停在触发器上；模型行会因 busy 被禁用，不能让焦点留在那里。
 		triggerRef.current?.focus();
 		const selection: ModelSelection = { provider: group.id, model: model.id };
 		const levels = model.reasoning?.efforts ?? [];
 		if (levels.length > 0) selection.reasoningEffort = levels[levels.length - 1].id;
-		Promise.resolve(select(selection)).then(
-			(outcome) => settle(outcome, backToRoot),
-			(reason: unknown) => setFailure(String(reason)),
-		);
+		submit(selection, () => {
+			if (levels.length > 0) setSwitchNotice({ store: directory, selection });
+			backToRoot();
+		});
 	};
 
 	// ---- 渲染 ----
@@ -630,8 +792,8 @@ function CodexEffortPickerSeat(props: SeatProps) {
 											{group.models.map((model) => {
 												const isCurrent = current?.provider === group.id && current?.model === model.id;
 												const isPending = busy
-													&& state.pending?.provider === group.id
-													&& state.pending?.model === model.id;
+													&& pending?.provider === group.id
+													&& pending?.model === model.id;
 												const levelCount = model.reasoning?.efforts.length ?? 0;
 												const providerName = group.name ?? group.id;
 												const modelName = model.name ?? model.id;
@@ -684,6 +846,11 @@ function CodexEffortPickerSeat(props: SeatProps) {
 							</div>
 						) : null}
 
+						{busy || (pane === 'root' && showSwitchNotice && message === null) ? (
+							<div style={styles.notice} role="status">
+								{busy ? '正在保存选择…' : '已选用该模型的最高档，下一条消息生效。'}
+							</div>
+						) : null}
 						{/* 失败提示（选择被拒时保留面板） */}
 						{message === null ? null : (
 							<div style={styles.error} role="status">

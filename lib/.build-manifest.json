@@ -1,23 +1,23 @@
 {
   "name": "dsh-effort-picker",
   "tool": "esbuild@0.28.2",
-  "sourceTree": "2700ecc7e9842a140d01b5a214b7f5b5c2d83222fbe8aac5a9a14b2801210496",
+  "sourceTree": "719d48ab0aadefab2cb80a527f93dfebbe2ca23d1f0723e4f1d75778c06a3b23",
   "targets": [
     {
       "output": "lib/client.js",
-      "outputSha256": "d7da04489dda5308cd0a6cbf4b1fca88f2c8ef5c437a448a5ae4b132ad9bf0e0",
+      "outputSha256": "5994470f667df39a38cccd1345a86ae29beb7edc05239b49276b1e428ad8875f",
       "inputs": {
         "src/client/boundary.tsx": "d9b8056065bc8f54ff198d840ce84c2936fef60eacd5e2d007d1285cea07e880",
         "src/client/dom.ts": "0707cc0378817268683dd819c6a6ed1449946ae1b26c4a920265499811df3c13",
         "src/client/geometry.ts": "1bd26685e5db5aaa344e2fadcccad09912b5938809daa60532876a8bf2fe8682",
         "src/client/hooks.ts": "83cccb2a6be3f7d472c6d8a5ce37b81309029df1ec2017fdf67529bc8a831177",
-        "src/client/index.ts": "e82ee8653d8e2c656c0a1c42a145141cdeb8ebecf59576a15c30ca557cfcfad1",
-        "src/client/picker.tsx": "f001c182061531215a09d22b998b6a40fc79d2076752e9883da406049f76b1e1",
-        "src/client/placement.ts": "e7b5a7ed7e9153db1a694276b868d648e2e853157597d5b2f9ae336cfc4a58d4",
+        "src/client/index.ts": "ac306b712c717c0d49ab73f20ab76ae6c95f1a412bc7fb0ab46cadf5f17a84e8",
+        "src/client/picker.tsx": "d31927151887b034fb8946e0095cd18034a5e804095f9f994533ffc577c04b18",
+        "src/client/placement.ts": "3223853f6bd7ef042f68ff643c565fc7fc1802fe8f91792b675a4924d5b45a1e",
         "src/client/platform.ts": "389db0269532b9e8329031238c9c547584da169bce4c3838632834a0e15431a0",
         "src/client/row.tsx": "38952504a209a4d9505819076214124f5d3cdff90ca430d1d63adae1146b34d8",
-        "src/client/styles.ts": "25b8f746097eaa6077d2f5349449ec5d037197f073ccd8aa79a337edb88590db",
-        "src/client/track.tsx": "60fdfc339e226b2042c683f977cfdc4948a6b1dfe9af9da51fe4ab9615563b54"
+        "src/client/styles.ts": "3879f1620a3288f35f701147d2e1f274c0d5118d74eec8702ad98b5ae01e1335",
+        "src/client/track.tsx": "260c409b62c570985b53bbb1e560ce8c3a26b4a3b6155a737859f320f2532b93"
       }
     },
     {

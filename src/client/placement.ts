@@ -42,6 +42,17 @@ export const PANEL_GAP = 8;
 /** 面板与视口边缘的最小距离。 */
 export const PANEL_MARGIN = 12;
 
+/** Floating UI 的 size 回调已扣掉 padding；保留 CSS 像素的小数，不再乘设备缩放比。 */
+export function applyPanelSize({ availableWidth, availableHeight, elements }: {
+	availableWidth: number;
+	availableHeight: number;
+	elements: { floating: HTMLElement };
+}): void {
+	const { style } = elements.floating;
+	style.setProperty('--dsh-effort-picker-width', Math.max(0, availableWidth) + 'px');
+	style.setProperty('--dsh-effort-picker-height', Math.max(0, availableHeight) + 'px');
+}
+
 function clamp(value: number, min: number, max: number): number {
 	return Math.min(Math.max(value, min), Math.max(min, max));
 }
@@ -64,7 +75,7 @@ export function estimatePanelPosition(
 	const above = anchor.top - PANEL_GAP - size.height;
 	const below = anchor.bottom + PANEL_GAP;
 	// 上方放得下就往上开；放不下就翻到下方，但别把面板顶出视口下沿。
-	const top = above >= margin ? above : Math.min(below, viewport.height - size.height - margin);
+	const top = clamp(above >= margin ? above : below, margin, viewport.height - size.height - margin);
 	const left = clamp(anchor.right - size.width, margin, viewport.width - size.width - margin);
 	return { left, top };
 }

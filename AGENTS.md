@@ -153,14 +153,14 @@ bundle → Host 在 `/plugins` 下发布并写进浏览器 boot graph。
    可选参数：`--patch <profile 的 cordis.patch.yml 路径>` 校验"profile 接线了没有"——手写 insert 行
    或把本包列进 `dsh.profile.bundles`，两种形态都算通过；再带 `--yaml <yaml 包目录>` 用真实 YAML
    解析器校验（该目录需有 `dist/index.js`）。
-6. **必须看到 verify 的 `全部通过 ✓`、测试的 `14 passed`，且退出码 0**。失败时 verify 会打印
+6. **必须看到 verify 的 `全部通过 ✓`、Vitest 的全部测试通过结果，且退出码 0**。失败时 verify 会打印
    `失败 N 项：` 并 `exit 1`。
 7. 只有第 6 步过了才有资格说"改好了"。**禁止**在没跑自检/测试、或它们失败的情况下汇报成功；
    也禁止用"看起来没问题"替代实际输出。
 8. 提交（第 6 节）并推送。
 
 自检覆盖 18 个分组（含 `4b` 降级、`8b` 连续跟手、`8c` 档位未设置时的滑块头、`11b` 面板落位）共 136 条
-断言（带 `--patch` 时 138 条）；另有一套 Vitest + jsdom 交互测试（14 条）覆盖 verify 结构上看不到的
+断言（带 `--patch` 时 138 条）；另有一套 Vitest + jsdom 交互测试覆盖 verify 结构上看不到的
 焦点、portal、Tab 顺序、pending 和拖拽取消。verify 自身覆盖的是包清单契约与**构建新鲜度**（`src/` 改了没构建会直接失败，新增文件与
 纯类型文件也算）、**插件卡片图标**（清单顶层 `icon`、`files` 收录、静态资产不许 `currentColor`）、
 **发布纪律**（README 安装 spec 钉住 `version`、git tag 不超过 `version`——
@@ -201,7 +201,7 @@ profile 是**用户的环境**，不是本仓库的一部分：`C:\Users\admin\.
 `package.json` 依赖、`dsh.profile.bundles` 以及 Loader 行都由安装器写——本仓库只提供
 `cordis.patch.yml` 那一层，不碰用户的其它配置。spec 有两种形态，装的是同一个包：
 
-- `github:qq540491950/dsh-effort-picker#v0.0.14`：**成品形态**，钉 tag（必须等于 `package.json` 的
+- `github:qq540491950/dsh-effort-picker#v0.0.15`：**成品形态**，钉 tag（必须等于 `package.json` 的
   `version`），profile 里是拷贝；
 - `D:\project\dsh-plugins\dsh-effort-picker`：**开发形态**，profile 里是 junction，`npm run build` 即刻生效。
 

@@ -28,9 +28,9 @@ export interface EffortTrackProps {
 	onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
 	onPointerUp: (event: PointerEvent<HTMLDivElement>) => void;
 	/** 指针被系统取消：只清拖拽态，不提交。 */
-	onPointerCancel: () => void;
+	onPointerCancel: (event: PointerEvent<HTMLDivElement>) => void;
 	/** 指针捕获丢失：清拖拽态，避免滑块停在半路。 */
-	onLostPointerCapture?: () => void;
+	onLostPointerCapture?: (event: PointerEvent<HTMLDivElement>) => void;
 }
 
 /** 轨道本体。 */
@@ -90,6 +90,7 @@ export function EffortTrack(props: EffortTrackProps) {
 			data-dsh-effort-picker-track=""
 			tabIndex={props.locked ? -1 : 0}
 			aria-label="推理等级"
+			aria-disabled={props.locked || undefined}
 			aria-valuemin={1}
 			aria-valuemax={count}
 			aria-valuenow={props.previewIndex >= 0 ? props.previewIndex + 1 : undefined}

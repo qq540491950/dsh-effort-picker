@@ -32,6 +32,8 @@ export const SHAPE_CSS = [
 	'[data-dsh-effort-picker-fill]{border-radius:999px!important}',
 	'[data-dsh-effort-picker-tick]{border-radius:50%!important}',
 	'[data-dsh-effort-picker-thumb]{border-radius:50%!important}',
+	'[data-dsh-effort-picker-track]:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,currentColor);outline-offset:3px}',
+	'@media(prefers-reduced-motion:reduce){[data-dsh-effort-picker-thumb],[data-dsh-effort-picker-fill]{transition:none!important}}',
 	'[data-dsh-effort-picker-list]{scrollbar-width:none!important;-ms-overflow-style:none!important}',
 	'[data-dsh-effort-picker-list]::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}',
 ].join('');

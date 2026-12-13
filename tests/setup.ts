@@ -8,8 +8,19 @@ afterEach(() => {
 
 if (typeof window !== 'undefined') {
 	if (typeof window.PointerEvent === 'undefined') {
-		// jsdom 30 still lacks PointerEvent; MouseEvent carries the fields we use.
-		(window as unknown as { PointerEvent: typeof MouseEvent }).PointerEvent = window.MouseEvent;
+		// Keep pointer identity in the synthetic events so cancellation tests exercise it.
+		class TestPointerEvent extends MouseEvent {
+			readonly pointerId: number;
+			readonly isPrimary: boolean;
+			readonly pointerType: string;
+			constructor(type: string, init: PointerEventInit = {}) {
+				super(type, init);
+				this.pointerId = init.pointerId ?? 0;
+				this.isPrimary = init.isPrimary ?? true;
+				this.pointerType = init.pointerType ?? '';
+			}
+		}
+		Object.defineProperty(window, 'PointerEvent', { configurable: true, value: TestPointerEvent });
 	}
 	const proto = Element.prototype as Element & {
 		setPointerCapture?: () => void;
